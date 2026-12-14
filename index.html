@@ -208,7 +208,7 @@
     <!-- ==================== النوافذ المنبثقة ==================== -->
 
 <div id="v4Admin" class="modal fixed inset-0 z-[70] hidden flex flex-col bg-slate-100 dark:bg-[#090d16] text-sm" role="dialog" aria-label="حسابات الأعضاء والتبليغات">
- <header class="rq-admin-head p-3 flex justify-between items-center"><div><b>حسابات الأعضاء والتبليغات</b><div class="rq-admin-sub">الرقيب V4.2.2 • مدير النظام</div></div><button class="v3btn" onclick="App.modal('v4Admin',0)">إغلاق</button></header>
+ <header class="rq-admin-head p-3 flex justify-between items-center"><div><b>حسابات الأعضاء والتبليغات</b><div class="rq-admin-sub">الرقيب V4.2.4 • مزامنة متعددة الأجهزة</div></div><button class="v3btn" onclick="App.modal('v4Admin',0)">إغلاق</button></header>
  <div class="rq-admin-tools p-3 space-y-2"><div class="rq-tabs flex flex-wrap gap-2"><button class="v3btn" onclick="V4Admin.tab('accounts')">الحسابات</button><button class="v3btn" onclick="V4Admin.tab('notice')">إرسال تبليغ</button><button class="v3btn" onclick="V4Admin.tab('archive')">أرشيف التبليغات والقراءة</button><button class="v3btn" onclick="V4Admin.tab('requests')">طلبات الأعضاء</button><button class="v3btn" onclick="V4Admin.refresh()">تحديث</button><a class="v3btn" href="./member.html" target="_blank" rel="noopener">بوابة الأعضاء</a></div><p id="v4PushState" class="text-xs text-amber-500"></p><p id="v4Counts" class="font-bold"></p><p id="v4Status" class="text-xs" role="status"></p><p id="v4Busy" class="hidden text-amber-500">جاري تنفيذ العملية… لا تغلق التطبيق.</p></div>
  <div class="p-3 flex-1 overflow-y-auto space-y-3">
  <section id="v4AccountsPanel" class="space-y-2"><p class="text-xs text-slate-400">يُربط كل حساب بمعرف ملف العضو الموجود، دون إعادة تسجيله. تأكد من مزامنة الأعضاء وصحة أرقامهم.</p><div class="flex flex-wrap gap-2"><input id="v4Search" class="inp flex-1" oninput="V4Admin.filter()" placeholder="بحث بالاسم أو الهاتف أو المحافظة"><select id="v4Filter" class="inp" onchange="V4Admin.filter()"><option value="all">الكل</option><option value="active">حساب مفعل</option><option value="none">بلا حساب</option><option value="disabled">معطل</option></select></div><div class="flex flex-wrap gap-2"><button class="v3btn" onclick="V4Admin.selectVisible()">تحديد نتائج البحث</button><button class="v3btn" onclick="V4Admin.clear()">إلغاء التحديد</button><button class="v3btn" onclick="V4Admin.createBulk()">إنشاء حسابات للمحددين</button></div><div id="v4Rows" class="grid gap-2" onclick="V4Admin.action(event)" onchange="V4Admin.change(event)"></div></section>
@@ -821,7 +821,7 @@
                 $('mProvince').innerHTML = '<option value="">-- المحافظة --</option>' + PROVINCES.map(p => `<option value="${p}">${p}</option>`).join('');
                 if ($('rProvince')) $('rProvince').innerHTML = '<option value="">-- المحافظة --</option>' + PROVINCES.map(p => `<option value="${p}">${p}</option>`).join('');
                 if ($('reviewProvince')) $('reviewProvince').innerHTML = '<option value="">-- المحافظة --</option>' + PROVINCES.map(p => `<option value="${p}">${p}</option>`).join('');
-                if(this.auth.logged&&navigator.onLine){try{await this.ensureSupabaseSession();const users=await this.fetchRemoteAppUsers(this.supabaseToken);const profile=users.find(u=>u.id===this.auth.userId||u.user_id===this.auth.userId);if(!profile||profile.active===false)throw new Error('حساب غير معتمد');this.appUsers=users;this.auth.role=profile.role||'viewer';localStorage.setItem('raqib_a',JSON.stringify(this.auth));}catch(e){this.auth.logged=false;localStorage.setItem('raqib_a',JSON.stringify(this.auth));}}if(this.auth.logged){$('loginScreen').classList.add('hidden');$('appLayout').hidden=false;}
+                if(this.auth.logged&&navigator.onLine){try{await this.ensureSupabaseSession();const users=await this.fetchRemoteAppUsers(this.supabaseToken);const profile=users.find(u=>u.id===this.auth.userId||u.user_id===this.auth.userId);if(!profile||profile.active===false)throw new Error('حساب غير معتمد');if(!this.stateDirty&&!this.pendingSync)this.appUsers=users;this.auth.role=profile.role||'viewer';localStorage.setItem('raqib_a',JSON.stringify(this.auth));}catch(e){this.auth.logged=false;localStorage.setItem('raqib_a',JSON.stringify(this.auth));}}if(this.auth.logged){$('loginScreen').classList.add('hidden');$('appLayout').hidden=false;}
                 this.initTheme();
                 this.updateUI();
                 this.applyPermissions();
@@ -830,6 +830,8 @@
                 window.addEventListener('online', () => this.handleOnlineReconnect());
                 window.addEventListener('offline', () => { this.setSyncStatus('offline', this.pendingSync ? 'بدون نت - تعديلات محفوظة' : 'بدون إنترنت'); this.renderPendingSyncBadge(); });
                 setInterval(() => { if (this.auth.logged) this.loadApplications(false); }, 60000);
+                setInterval(()=>{if(this.auth.logged&&navigator.onLine&&!document.hidden&&!this.syncInFlight)this.pushCloudState();},25000);
+                document.addEventListener('visibilitychange',()=>{if(!document.hidden&&this.auth.logged&&navigator.onLine)this.pushCloudState();});
             },
 
             async installApp() {
@@ -943,8 +945,8 @@
                 if (saveFullMembers) {
                     await this.saveMembersToIndexedDB(this.members);
                 }
-                this.updateUI();
                 if (!this.syncApplying) this.queueCloudStatePush();
+                this.updateUI();
                 return true;
             },
 
@@ -982,10 +984,10 @@
                     if(!data?.session?.access_token||!data?.user) throw new Error('لم يتم إنشاء جلسة تسجيل الدخول');
                     this.supabaseToken=data.session.access_token;
                     const remoteUsers=await this.fetchRemoteAppUsers(this.supabaseToken);
-                    if(!Array.isArray(remoteUsers))throw new Error('تعذر التحقق من صلاحيات المستخدم');this.appUsers=remoteUsers;localStorage.setItem('raqib_app_users',JSON.stringify(this.appUsers));
+                    if(!Array.isArray(remoteUsers))throw new Error('تعذر التحقق من صلاحيات المستخدم');if(!this.stateDirty&&!this.pendingSync){this.appUsers=remoteUsers;localStorage.setItem('raqib_app_users',JSON.stringify(this.appUsers));}
                     const user=data.user, meta=user.user_metadata||{};
-                    let profile=this.appUsers.find(x=>x.id===user.id||x.user_id===user.id);
-                    const isFirst=!this.appUsers.length;
+                    let profile=remoteUsers.find(x=>x.id===user.id||x.user_id===user.id);
+                    const isFirst=!remoteUsers.length;
                     if(!profile){
                         if(user.app_metadata?.role!=='admin') {await this.supabaseClient.auth.signOut({scope:'local'});throw new Error('USER_NOT_APPROVED');}
                         profile={id:user.id,user_id:user.id,u:meta.app_username||meta.display_name||(ident.includes('@')?ident.split('@')[0]:ident),email:user.email||email,role:user.app_metadata?.role==='admin'?'admin':'viewer',active:true,created_at:new Date().toISOString()};
@@ -1255,6 +1257,7 @@
                 ['Name', 'Role', 'Phone', 'Province', 'District', 'SubDistrict', 'Area', 'Mukhtar', 'Landmark', 'BookNo', 'BadgeNo', 'JoinDate', 'ExpireDate', 'Notes'].forEach(k => {
                     if ($('m' + k)) $('m' + k).value = m[k.toLowerCase()] || '';
                 });
+                this.memberEditBase=id?Object.fromEntries(['Name','Role','Phone','Province','District','SubDistrict','Area','Mukhtar','Landmark','BookNo','BadgeNo','JoinDate','ExpireDate','Notes'].map(k=>[k.toLowerCase(),$('m'+k)?.value||''])):null;
                 this.modal('memberModal', 1);
             },
 
@@ -1275,6 +1278,7 @@
                     expiredate: $('mExpireDate').value, notes: $('mNotes').value
                 };
 
+                if(id&&this.memberEditBase){const current=this.members.find(m=>m.id===id);if(!current)return Swal.fire('العضو غير موجود','','warning');for(const k of Object.keys(data)){const original=String(this.memberEditBase[k]??''),latest=String(current[k]??'');if(data[k]===original)data[k]=latest;else if(latest!==original&&data[k]!==latest)return Swal.fire('تعديل متزامن','غيّر مسؤول آخر نفس الحقل: '+k+'. لم يتم حفظ النموذج؛ احتفظ بنص تعديلك وراجع بيانات العضو قبل إعادة المحاولة.','warning');}}
                 const validation=this.validateMember(data,id);if(validation)return Swal.fire('تنبيه',validation,'warning');
                 let memberId=id;
                 if (id) {
@@ -1831,16 +1835,16 @@
                 this.supabaseToken=session.access_token;return this.supabaseToken;
             },
 
-            async startCloudSync(){if(!this.auth.logged||!navigator.onLine){this.setSyncStatus('offline','بدون إنترنت');return;}if(this.pendingSync){this.renderPendingSyncBadge();await this.openPendingSyncPrompt(true);return;}const ok=await this.pushCloudState();if(ok){this.applyPermissions();this.subscribeRealtime();}else this.setSyncStatus('offline','تعذرت المزامنة');},
+            async startCloudSync(){if(!this.auth.logged||!navigator.onLine){this.setSyncStatus('offline','بدون إنترنت');return;}const ok=await this.pushCloudState();if(this.auth.logged){if(ok)this.applyPermissions();if(!this.realtimeChannel)this.subscribeRealtime();}return ok;},
 
             markPendingSync() {
                 if(this.syncApplying)return; this.pendingSync=true; localStorage.setItem('raqib_pending_sync','1'); this.renderPendingSyncBadge();
                 this.setSyncStatus(navigator.onLine?'':'offline',navigator.onLine?'متصل - توجد تعديلات':'بدون نت - تعديلات محفوظة');
             },
             renderPendingSyncBadge() { const b=$('pendingSyncBadge'); if(!b)return; b.classList.toggle('hidden',!this.pendingSync); },
-            rememberSyncedPayload(payload) { this.lastSyncedPayload=JSON.parse(JSON.stringify(payload||this.cloudPayload())); try{localStorage.setItem('raqib_last_synced_payload',JSON.stringify(this.lastSyncedPayload));}catch(e){console.warn('تعذر حفظ مرجع المزامنة',e);} },
+            rememberSyncedPayload(payload) { const snapshot=JSON.parse(JSON.stringify(payload||this.cloudPayload()));if(!this.lastSyncedPayload||this.entityChanged(this.lastSyncedPayload,snapshot)||localStorage.getItem('raqib_last_synced_payload')===null){try{localStorage.setItem('raqib_last_synced_payload',JSON.stringify(snapshot));}catch(e){throw new Error('تعذر حفظ مرجع المزامنة محلياً؛ لا تمسح التخزين وخذ نسخة احتياطية.');}}this.lastSyncedPayload=snapshot; },
             clearPendingSyncIfClean() {
-                if(this.stateDirty||this.pendingDocMembers.size||this.pendingDeletedDocMembers.size||this.pendingActivities.length)return;
+                if(this.hasSyncWork())return;
                 this.pendingSync=false; localStorage.removeItem('raqib_pending_sync'); this.renderPendingSyncBadge();
             },
             persistPendingDocSets(){localStorage.setItem('raqib_pending_doc_members',JSON.stringify([...this.pendingDocMembers]));localStorage.setItem('raqib_pending_deleted_doc_members',JSON.stringify([...this.pendingDeletedDocMembers]));localStorage.setItem('raqib_doc_changes',JSON.stringify(this.docChanges));},
@@ -1852,7 +1856,12 @@
                 for(const item of batch){try{const r=await fetch(this.normalizeSupabaseUrl(this.SUPABASE_URL)+'/rest/v1/raqib_activity',{method:'POST',headers:{...(await this.cloudHeaders(true)),'Prefer':'resolution=ignore-duplicates,return=minimal'},body:JSON.stringify(item)});if(!r.ok)throw new Error(await r.text());}catch(e){remain.push(item);}}
                 this.pendingActivities=[...remain,...this.pendingActivities.filter(x=>!batch.some(y=>y.id===x.id))];localStorage.setItem('raqib_pending_activities',JSON.stringify(this.pendingActivities));
             },
-            entityChanged(a,b){return JSON.stringify(a??null)!==JSON.stringify(b??null);},
+            entityChanged(a,b){
+                if(a===b)return false;
+                if(a===null||b===null||typeof a!=='object'||typeof b!=='object')return true;
+                if(Array.isArray(a)||Array.isArray(b))return !Array.isArray(a)||!Array.isArray(b)||a.length!==b.length||a.some((v,i)=>this.entityChanged(v,b[i]));
+                const ak=Object.keys(a),bk=Object.keys(b);return ak.length!==bk.length||ak.some(k=>!Object.prototype.hasOwnProperty.call(b,k)||this.entityChanged(a[k],b[k]));
+            },
             canonicalPayload(raw={}){
                 const p=JSON.parse(JSON.stringify(raw||{}));const y=Number(p.activeYear)||this.activeYear; p.activeYear=y;p.firstCycleYear=Number(p.firstCycleYear)||y;
                 for(const k of ['members','receipts','deletedReceipts','outgoing','notesLog','appUsers','v3Fees','v3Cash','v3Audit','v3Incoming','v3Closures'])p[k]=Array.isArray(p[k])?p[k]:[];
@@ -1866,26 +1875,50 @@
                 throw new Error('تعارض بين تعديلين في '+path+'؛ لم تُستبدل البيانات. راجع النسخة المحلية والنسخة السحابية.');
             },
             mergeEntityArrays(baseArr=[],localArr=[],remoteArr=[],label='سجل'){
-                const key=x=>x.id||x.recNo||x.user_id;const bm=new Map(baseArr.map(x=>[key(x),x])),lm=new Map(localArr.map(x=>[key(x),x])),rm=new Map(remoteArr.map(x=>[key(x),x]));const out=[];
+                const key=x=>x.id||x.recNo||x.user_id;const index=rows=>{const map=new Map();for(const x of rows){const id=key(x);if(!id||map.has(id))throw new Error('تعارض: معرّف مفقود أو مكرر في '+label);map.set(id,x);}return map;};const bm=index(baseArr),lm=index(localArr),rm=index(remoteArr);const out=[];
                 for(const id of new Set([...lm.keys(),...rm.keys(),...bm.keys()])){const v=this.mergeValue(bm.get(id),lm.get(id),rm.get(id),label+' '+id);if(v!==undefined)out.push(v);}return out;
             },
             mergePayloadThreeWay(base,local,remote){const merged={...remote,v3Version:3};for(const k of ['members','receipts','deletedReceipts','outgoing','notesLog','appUsers','v3Fees','v3Cash','v3Audit','v3Incoming','v3Closures'])merged[k]=this.mergeEntityArrays(base[k],local[k],remote[k],k);
                 const a=this.mergeValue(period(base.activeYear,base.activeMonth),period(local.activeYear,local.activeMonth),period(remote.activeYear,remote.activeMonth),'دورة الاشتراك');merged.activeYear=Number(a.slice(0,4));merged.activeMonth=Number(a.slice(5));merged.firstCycleYear=Math.min(Number(local.firstCycleYear)||merged.activeYear,Number(remote.firstCycleYear)||merged.activeYear);
-                const activeIds=new Set(merged.receipts.map(r=>r.recNo));if(merged.deletedReceipts.some(r=>activeIds.has(r.recNo)))throw new Error('تعارض في حذف أو استعادة وصل.');
+                const receiptNos=new Set();for(const r of [...merged.receipts,...merged.deletedReceipts]){if(!r.recNo||receiptNos.has(r.recNo))throw new Error('تعارض في رقم وصل أو حذف/استعادة وصل: '+(r.recNo||'بلا رقم'));receiptNos.add(r.recNo);}
                 V3.validateMerged(merged);
                 return merged;
             },
 
-            async handleOnlineReconnect(){
-                if(!this.auth.logged)return; if(this.pendingSync){this.setSyncStatus('','متصل - توجد تعديلات');await this.openPendingSyncPrompt(true);}else await this.startCloudSync();
+            async handleOnlineReconnect(){if(this.auth.logged)await this.startCloudSync();},
+            // Review is read-only. The original local records remain intact; no remote override.
+            async syncReview(){
+                if(!this.auth.logged)return;const local=this.canonicalPayload(this.cloudPayload()),base=this.lastSyncedPayload?this.canonicalPayload(this.lastSyncedPayload):null;let remote=null;
+                try{const row=await this.fetchStateRow();if(row)remote=this.canonicalPayload(row.payload);}catch(e){}
+                const pending=remote?local.receipts.filter(r=>!remote.receipts.some(x=>x.id===r.id&&!this.entityChanged(x,r))):[];
+                const other=remote?remote.receipts.filter(r=>!local.receipts.some(x=>x.id===r.id&&!this.entityChanged(x,r))):[];
+                const canFinance=this.hasPermission('finance');const candidates=this.hasPermission('admin')&&base&&remote?this.duplicateCandidates(base,local,remote):[];
+                const lines=rows=>rows.slice(0,15).map(r=>`<div dir="rtl" style="text-align:right;padding:5px;border-bottom:1px solid #94a3b855">${esc(r.mName||r.memberId)} — ${esc(String(r.amt))} د.ع<br><small dir="ltr">${esc(r.recNo)}</small> — ${esc(r.period||r.date||'')}</div>`).join('')||'<p>لا توجد وصولات مختلفة ضمن هذه القائمة.</p>';
+                const result=await Swal.fire({title:'مراجعة المزامنة',icon:'warning',html:`<div dir="rtl" style="text-align:right;font-size:13px"><p>${esc(this.lastSyncError||'توجد بيانات محلية بانتظار المزامنة.')}</p>${canFinance?(remote?`<b>وصولات محلية غير مطابقة (${pending.length})</b>${lines(pending)}<b>وصولات سحابية غير مطابقة (${other.length})</b>${lines(other)}`:'<p>تعذر جلب النسخة السحابية الآن.</p>'):''}<p>هذه مقارنة وليست حكماً بأن الوصل مكرر. لا تحذف أي وصل قبل مراجعة القبض الفعلي. التقرير لا يستبدل بيانات البرنامج.</p>${candidates.length?'<button type="button" id="syncDuplicateReview" class="v3btn" style="margin:8px 0">مراجعة وصل مشتبه بتكراره (لا حذف نهائي)</button>':''}</div>`,showDenyButton:this.hasPermission('admin'),showCancelButton:true,confirmButtonText:'إعادة المحاولة',denyButtonText:'حفظ تقرير التعارض',cancelButtonText:'إغلاق',didOpen:()=>{const btn=$('syncDuplicateReview');if(btn)btn.onclick=()=>{Swal.close();this.reviewDuplicateReceipt();};}});
+                if(result.isDenied){if(!this.hasPermission('admin'))return Swal.fire('صلاحية الإدارة مطلوبة','اطلب من المدير مراجعة التعارض.','warning');this.downloadJson({backupType:'sync-review-not-restore',createdAt:new Date().toISOString(),actor:this.auth.currentUser,error:this.lastSyncError,base,local,remote,pendingDocuments:{members:[...this.pendingDocMembers],deleted:[...this.pendingDeletedDocMembers],changes:this.docChanges},pendingActivities:this.pendingActivities},'raqib-sync-review-'+Date.now()+'.json');}
+                if(result.isConfirmed)await this.syncOfflineChanges(false);
             },
-            async openPendingSyncPrompt(auto=false){
-                if(!this.auth.logged)return; if(!navigator.onLine)return Swal.fire('لا يوجد اتصال','التعديلات محفوظة على هذا الجهاز وسيظهر خيار المزامنة عند رجوع الإنترنت.','info');
-                if(!this.pendingSync){if(!auto)await this.startCloudSync();return;} if(this.reconnectPromptOpen)return; this.reconnectPromptOpen=true;
-                const r=await Swal.fire({title:'تم الاتصال بالإنترنت',html:'توجد تعديلات محفوظة على هذا الجهاز لم تتم مزامنتها بعد.<br><b>هل تريد مزامنتها الآن؟</b>',icon:'info',showDenyButton:true,confirmButtonText:'<i class="fa-solid fa-rotate"></i> مزامنة الآن',denyButtonText:'لاحقاً',confirmButtonColor:'#059669',denyButtonColor:'#64748b',allowOutsideClick:false});
-                this.reconnectPromptOpen=false; if(r.isConfirmed)await this.syncOfflineChanges(); else this.setSyncStatus('','متصل - بانتظار المزامنة');
+            duplicateCandidates(base,local,remote){
+                const known=[...base.receipts,...base.deletedReceipts,...remote.receipts,...remote.deletedReceipts];
+                return local.receipts.filter(r=>r.id&&r.recNo&&!known.some(x=>x.id===r.id||x.recNo===r.recNo)&&V3.alloc(r,local.activeYear).length).map(r=>({r,matches:remote.receipts.filter(x=>x.memberId===r.memberId&&V3.alloc(x,remote.activeYear).some(a=>V3.alloc(r,local.activeYear).some(b=>b.period===a.period)))})).filter(x=>x.matches.length);
             },
-            async syncOfflineChanges(){const ok=await this.pushCloudState();if(ok&&!this.pendingSync){this.subscribeRealtime();Swal.fire('تمت المزامنة','تمت مزامنة البيانات والمستمسكات.','success');}else Swal.fire('مزامنة غير مكتملة',this.lastSyncError||'التعديلات لا تزال محفوظة محلياً. أعد المحاولة بعد استقرار الاتصال.','warning');},
+            async reviewDuplicateReceipt(){
+                if(!this.requirePermission('admin')||!navigator.onLine||!this.lastSyncedPayload)return;
+                if(this.syncInFlight)await this.syncInFlight;
+                let remote;try{const row=await this.fetchStateRow();if(!row)throw Error('لا يوجد سجل سحابي');remote=this.canonicalPayload(row.payload);}catch(e){return Swal.fire('تعذرت المراجعة',e.message,'warning');}
+                const local=this.canonicalPayload(this.cloudPayload());const candidates=this.duplicateCandidates(this.canonicalPayload(this.lastSyncedPayload),local,remote);
+                if(!candidates.length)return Swal.fire('لا يوجد وصل محلي جديد مطابق للدورة','يمكن أن يكون التعارض من نوع آخر. احتفظ بتقرير المزامنة.','info');
+                const selected=await Swal.fire({title:'مراجعة وصل مشتبه بتكراره',input:'select',inputOptions:Object.fromEntries(candidates.map(x=>[x.r.id,(x.r.mName||x.r.memberId)+' — '+x.r.amt+' — '+x.r.recNo])),inputPlaceholder:'اختر الوصل المحلي',inputValidator:v=>!v?'اختر الوصل':undefined,showCancelButton:true,confirmButtonText:'عرض المقارنة',cancelButtonText:'رجوع'});
+                if(!selected.isConfirmed)return;
+                const candidate=candidates.find(x=>x.r.id===selected.value);if(!candidate)return;
+                const desc=x=>`${esc(x.mName||x.memberId)} | ${esc(String(x.amt))} د.ع | ${esc(x.paidAt||x.date||'')}<br><small dir="ltr">${esc(x.recNo)}</small>`;
+                const answer=await Swal.fire({title:'هل الوصل المحلي تكرار لنفس القبض فعلاً؟',icon:'warning',html:`<div dir="rtl" style="text-align:right"><b>المحلي</b><p>${desc(candidate.r)}</p><b>السحابي الموجود</b>${candidate.matches.map(x=>'<p>'+desc(x)+'</p>').join('')}<p>إذا استلمتم مبلغين مختلفين فعلاً، لا تستخدم هذا الخيار. راجع تخصيص المبالغ مع المسؤول المالي. إذا ثبت أن المحلي تكرار لنفس المقبوضات فقط، سيُنقل الوصل إلى سلة الوصولات المحذوفة مع السبب وسجل التدقيق، دون حذف نهائي.</p></div>`,input:'text',inputLabel:'اكتب سبب التأكد من أن القبض نفسه مكرر',inputValidator:v=>!v?.trim()?'اكتب سبباً واضحاً':undefined,showCancelButton:true,confirmButtonText:'تأكيد التكرار والأرشفة',cancelButtonText:'إبقاء الوصل معلقاً',confirmButtonColor:'#b45309'});
+                if(!answer.isConfirmed||!this.requirePermission('admin'))return;
+                // Recheck latest state after the human review; never archive a cloud-confirmed receipt.
+                try{if(this.syncInFlight)await this.syncInFlight;const row=await this.fetchStateRow();if(!row)throw Error('لا يوجد سجل سحابي');const fresh=this.canonicalPayload(row.payload),nowLocal=this.canonicalPayload(this.cloudPayload()),base=this.canonicalPayload(this.lastSyncedPayload);const current=this.duplicateCandidates(base,nowLocal,fresh).find(x=>x.r.id===candidate.r.id);if(!current||this.entityChanged(current.r,candidate.r)||this.entityChanged(current.matches,candidate.matches))throw Error('تغيرت الوصولات أثناء المراجعة. افتح المقارنة من جديد.');if(V3.closed(V3.cashPeriod(current.r),nowLocal)||V3.closed(V3.cashPeriod(current.r),fresh))throw Error('شهر القبض مغلق؛ راجع المدير.');const i=this.receipts.findIndex(x=>x.id===current.r.id);if(i<0)throw Error('الوصل المحلي غير موجود.');const original=this.receipts[i],archived={...original,deletedAt:new Date().toISOString(),deletedReason:'تكرار نفس القبض بعد المراجعة: '+answer.value.trim()};this.receipts.splice(i,1);this.deletedReceipts.unshift(archived);const ok=await V3.commit('مراجعة وصل محلي مكرر',original.recNo,original,archived,()=>{this.deletedReceipts=this.deletedReceipts.filter(x=>x.id!==archived.id);this.receipts.splice(i,0,original);});if(!ok)return;await this.pushCloudState();if(this.stateDirty||this.syncConflict)await Swal.fire('محفوظ للمراجعة','تم حفظ الوصل في الأرشيف المحلي، لكن بقيت مزامنة غير مكتملة. لا تحذف الوصل نهائياً.','warning');else await Swal.fire('تمت مراجعة الوصل','تمت أرشفة الوصل المكرر مع سجل التدقيق.','success');}catch(e){Swal.fire('لم تتم الأرشفة',e.message||'تعذر التحقق','warning');}
+            },
+            async openPendingSyncPrompt(auto=false){if(!this.auth.logged)return;if(!navigator.onLine)return Swal.fire('لا يوجد اتصال','التعديلات محفوظة على الجهاز. لا تمسح بيانات التطبيق.','info');if(this.pendingSync||this.syncConflict){if(auto)return this.startCloudSync();return this.syncReview();}return this.syncOfflineChanges(false);},
+            async syncOfflineChanges(review=true){const ok=await this.pushCloudState();if(ok&&!this.pendingSync){if(!this.realtimeChannel)this.subscribeRealtime();Swal.fire('تمت المزامنة','تم تأكيد المزامنة.','success');}else if(review&&this.pendingSync)await this.syncReview();else Swal.fire('مزامنة غير مكتملة',this.lastSyncError||'التعديلات لا تزال محفوظة محلياً.','warning');},
 
             async testCloudSync() {
                 try{
@@ -1900,22 +1933,65 @@
 
             cloudPayload(){return {members:this.members.map(m=>({...m,docs:{}})),receipts:this.receipts,deletedReceipts:this.deletedReceipts,outgoing:this.outgoing,notesLog:this.notesLog,appUsers:this.appUsers,activeMonth:this.activeMonth,activeYear:this.activeYear,firstCycleYear:this.firstCycleYear||this.activeYear,v3Version:3,v3Fees:this.v3Fees,v3Cash:this.v3Cash,v3Audit:this.v3Audit,v3Incoming:this.v3Incoming,v3Closures:this.v3Closures};},
             queueCloudStatePush(){if(this.syncApplying)return;this.stateDirty=true;localStorage.setItem('raqib_state_dirty','1');this.markPendingSync();clearTimeout(this.syncTimer);if(this.auth.logged&&navigator.onLine)this.syncTimer=setTimeout(()=>this.pushCloudState(),350);},
-            async fetchStateRow(){const r=await fetch(this.normalizeSupabaseUrl(this.SUPABASE_URL)+'/rest/v1/raqib_state?id=eq.main&select=payload,updated_at,updated_by',{headers:await this.cloudHeaders()});if(!r.ok)throw new Error('تعذر قراءة السجل السحابي: '+r.status);const rows=await r.json();return rows[0]||null;},
+            async fetchStateRow(){const r=await fetch(this.normalizeSupabaseUrl(this.SUPABASE_URL)+'/rest/v1/raqib_state?id=eq.main&select=payload,updated_at,updated_by',{headers:await this.cloudHeaders(),cache:'no-store'});if(!r.ok)throw new Error('تعذر قراءة السجل السحابي: '+r.status);const rows=await r.json();return rows[0]||null;},
             async applyCloudPayload(p){const docs=new Map(this.members.map(m=>[m.id,m.docs||{}]));this.syncApplying=true;try{this.members=p.members.map(m=>({...m,docs:docs.get(m.id)||{}}));for(const k of ['receipts','deletedReceipts','outgoing','notesLog','appUsers','v3Fees','v3Cash','v3Audit','v3Incoming','v3Closures'])this[k]=p[k];this.activeMonth=Number(p.activeMonth)||this.activeMonth;this.activeYear=Number(p.activeYear)||this.activeYear;localStorage.setItem('raqib_first_cycle_year',String(Math.min(Number(p.firstCycleYear)||this.activeYear,Number(this.firstCycleYear)||this.activeYear)));this.normalizePeriods();const prof=this.appUsers.find(x=>x.id===this.auth.userId||x.user_id===this.auth.userId);if(prof){this.auth.role=prof.role||'viewer';this.auth.currentUser=prof.u||this.auth.currentUser;localStorage.setItem('raqib_a',JSON.stringify(this.auth));if(prof.active===false){await this.logout();throw new Error('المستخدم معطّل.');}}await this.save(false);}finally{this.syncApplying=false;}},
+            hasSyncWork(){return !!(this.stateDirty||this.pendingDocMembers.size||this.pendingDeletedDocMembers.size||this.pendingActivities.length);},
+            syncDelay(ms){return new Promise(resolve=>setTimeout(resolve,ms));},
+            scheduleSync(ms=500){clearTimeout(this.syncTimer);if(this.auth.logged&&navigator.onLine)this.syncTimer=setTimeout(()=>this.pushCloudState(),ms);},
             async pushCloudState(){
-                if(!this.auth.logged||!navigator.onLine)return false;if(this.syncInFlight)return this.syncInFlight;
-                this.syncInFlight=(async()=>{try{this.setSyncStatus('','جاري المزامنة...');const row=await this.fetchStateRow();if(row&&!Array.isArray(row.payload?.members))throw new Error('السجل السحابي غير صالح؛ لم يتم استبداله.');
-                    const local=this.canonicalPayload(this.cloudPayload());const remote=row?this.canonicalPayload(row.payload):null;
-                    let merged=local;
-                    if(row){if(this.stateDirty){if(!this.lastSyncedPayload){const empty={members:[],receipts:[],deletedReceipts:[],outgoing:[],notesLog:[],appUsers:[],activeYear:remote.activeYear,activeMonth:remote.activeMonth};merged=this.mergePayloadThreeWay(empty,local,remote);}else merged=this.mergePayloadThreeWay(this.canonicalPayload(this.lastSyncedPayload),local,remote);}else merged=remote;}
-                    if(!row||this.stateDirty){const headers=await this.cloudHeaders(true);const body={payload:merged,updated_at:new Date().toISOString(),updated_by:(this.auth.currentUser||'مستخدم')+'|'+this.deviceId};let response;
-                        if(row){const condition=row.updated_at?'updated_at=eq.'+encodeURIComponent(row.updated_at):'updated_at=is.null';response=await fetch(this.normalizeSupabaseUrl(this.SUPABASE_URL)+'/rest/v1/raqib_state?id=eq.main&'+condition,{method:'PATCH',headers:{...headers,Prefer:'return=representation'},body:JSON.stringify(body)});}else response=await fetch(this.normalizeSupabaseUrl(this.SUPABASE_URL)+'/rest/v1/raqib_state',{method:'POST',headers:{...headers,Prefer:'return=representation'},body:JSON.stringify({id:'main',...body})});
-                        if(!response.ok||!(await response.json()).length)throw new Error('لم يتم تثبيت السجل؛ ربما تغير من جهاز آخر أو لا توجد صلاحية. أعد المزامنة.');}
-                    const current=this.canonicalPayload(this.cloudPayload());const changed=this.entityChanged(current,local);const final=changed?this.mergePayloadThreeWay(local,current,merged):merged;this.rememberSyncedPayload(merged);await this.applyCloudPayload(final);this.stateDirty=changed;if(changed)localStorage.setItem('raqib_state_dirty','1');else localStorage.removeItem('raqib_state_dirty');
-                    for(const id of [...this.pendingDeletedDocMembers])await this.deleteCloudMemberDocs(id);for(const id of [...this.pendingDocMembers])await this.pushMemberDocs(id);await this.flushPendingActivities();if(!await this.pullAllCloudDocs(true))throw new Error('تعذر جلب المستمسكات من قاعدة البيانات.');this.clearPendingSyncIfClean();this.cloudReady=true;this.lastSyncError='';this.setSyncStatus(this.pendingSync?'':'online',this.pendingSync?'تعديلات بانتظار المزامنة':'متزامن');if(changed){clearTimeout(this.syncTimer);this.syncTimer=setTimeout(()=>this.pushCloudState(),600);}return !this.stateDirty;
-                }catch(e){console.warn('Sync failed',e);this.lastSyncError=e.message||String(e);this.markPendingSync();this.setSyncStatus('offline','تعذرت المزامنة');return false;}})();try{return await this.syncInFlight;}finally{this.syncInFlight=null;}
+                if(!this.auth.logged||!navigator.onLine)return false;
+                if(this.syncInFlight){this.syncRequested=true;return this.syncInFlight;}
+                const actor=this.auth.userId;let retrySoon=false;
+                this.syncInFlight=(async()=>{try{
+                    this.setSyncStatus('','جاري المزامنة...');this.syncConflict=false;this.lastStateSyncOk=false;
+                    let local,merged,row,wrote=false,remoteChanged=false,done=false;
+                    for(let attempt=0;attempt<6;attempt++){
+                        row=await this.fetchStateRow();if(!this.auth.logged||actor!==this.auth.userId)throw new Error('تغيرت جلسة الدخول.');
+                        if(row&&!Array.isArray(row.payload?.members))throw new Error('السجل السحابي غير صالح؛ لم يتم استبداله.');
+                        local=this.canonicalPayload(this.cloudPayload());const remote=row?this.canonicalPayload(row.payload):null;
+                        const base=this.lastSyncedPayload?this.canonicalPayload(this.lastSyncedPayload):null;
+                        remoteChanged=!base||this.entityChanged(base,remote);
+                        if(row){
+                            if(this.stateDirty){
+                                if(!base&&this.entityChanged(local,remote))throw new Error('تعارض: مرجع المزامنة المحلي غير متوفر. احفظ تقرير التعارض ولا تستبدل السجل السحابي.');
+                                merged=base?this.mergePayloadThreeWay(base,local,remote):remote;
+                            }else merged=remote;
+                        }else{
+                            if(base)throw new Error('تعارض: السجل السحابي غير موجود رغم وجود مرجع سابق. لم يتم إنشاء بديل.');
+                            merged=local;
+                        }
+                        wrote=false;
+                        if(!row||this.stateDirty&&this.entityChanged(merged,remote)){
+                            const headers=await this.cloudHeaders(true);if(!this.auth.logged||actor!==this.auth.userId)throw new Error('تغيرت جلسة الدخول.');
+                            const previous=Date.parse(row?.updated_at||'');const stamp=new Date(Math.max(Date.now(),Number.isFinite(previous)?previous+1:0)).toISOString();
+                            const body={payload:merged,updated_at:stamp,updated_by:(this.auth.currentUser||'مستخدم')+'|'+this.deviceId};let response;
+                            if(row){const condition=row.updated_at?'updated_at=eq.'+encodeURIComponent(row.updated_at):'updated_at=is.null';response=await fetch(this.normalizeSupabaseUrl(this.SUPABASE_URL)+'/rest/v1/raqib_state?id=eq.main&'+condition,{method:'PATCH',headers:{...headers,Prefer:'return=representation'},body:JSON.stringify(body)});}else response=await fetch(this.normalizeSupabaseUrl(this.SUPABASE_URL)+'/rest/v1/raqib_state',{method:'POST',headers:{...headers,Prefer:'return=representation'},body:JSON.stringify({id:'main',...body})});
+                            if(!row&&response.status===409){await this.syncDelay(100*(attempt+1)+Math.random()*150);continue;}
+                            if(!response.ok)throw new Error('تعذر حفظ السجل السحابي: '+response.status);
+                            const saved=await response.json();if(!Array.isArray(saved)||!saved.length){await this.syncDelay(100*(attempt+1)+Math.random()*150);continue;}
+                            wrote=true;
+                        }
+                        done=true;break;
+                    }
+                    if(!done){retrySoon=true;throw new Error('السجل مشغول بتعديلات جهاز آخر؛ ستتم إعادة المحاولة تلقائياً.');}
+                    if(!this.auth.logged||actor!==this.auth.userId)throw new Error('تغيرت جلسة الدخول.');
+                    const current=this.canonicalPayload(this.cloudPayload());const changed=this.entityChanged(current,local);
+                    const final=changed?this.mergePayloadThreeWay(local,current,merged):merged;
+                    // Do not mark synchronized until the merged local state has been saved.
+                    if(this.entityChanged(current,final))await this.applyCloudPayload(final);
+                    this.rememberSyncedPayload(merged);
+                    const remaining=this.entityChanged(this.canonicalPayload(this.cloudPayload()),merged);
+                    this.stateDirty=remaining;if(remaining){localStorage.setItem('raqib_state_dirty','1');this.markPendingSync();retrySoon=true;}else localStorage.removeItem('raqib_state_dirty');this.lastStateSyncOk=true;
+                    const docWork=this.pendingDocMembers.size||this.pendingDeletedDocMembers.size;
+                    for(const id of [...this.pendingDeletedDocMembers])await this.deleteCloudMemberDocs(id);
+                    for(const id of [...this.pendingDocMembers])await this.pushMemberDocs(id);
+                    await this.flushPendingActivities();
+                    if(docWork||remoteChanged||!this.cloudReady||Date.now()-(this.lastDocPull||0)>120000){if(!await this.pullAllCloudDocs(true))throw new Error('تعذر جلب المستمسكات من قاعدة البيانات.');this.lastDocPull=Date.now();}
+                    this.clearPendingSyncIfClean();this.cloudReady=true;this.lastSyncError='';this.setSyncStatus(this.pendingSync?'':'online',this.pendingSync?'تعديلات بانتظار المزامنة':'متزامن');return !this.hasSyncWork();
+                }catch(e){console.warn('Sync failed',e);this.lastSyncError=e.message||String(e);this.syncConflict=/تعارض|مرجع المزامنة/.test(this.lastSyncError);if(this.hasSyncWork())this.markPendingSync();this.setSyncStatus('offline',this.syncConflict?'تعارض يحتاج مراجعة':this.hasSyncWork()?'محفوظ محلياً — بانتظار المزامنة':'تعذر الاتصال بالسحابة');return false;}})();
+                try{return await this.syncInFlight;}finally{this.syncInFlight=null;const again=this.syncRequested;this.syncRequested=false;if(this.auth.logged&&navigator.onLine&&!this.syncConflict&&(again||retrySoon))this.scheduleSync(retrySoon?1500:500);}
             },
-            async pullCloudState(showToast=false){if(!this.auth.logged||!navigator.onLine||this.pendingSync||this.syncApplying||this.syncInFlight)return false;const ok=await this.pushCloudState();if(ok&&showToast)Swal.fire({toast:true,position:'top-start',timer:1400,showConfirmButton:false,icon:'info',title:'تم تحديث البيانات'});return ok;},
+            async pullCloudState(showToast=false){if(!this.auth.logged||!navigator.onLine)return false;return this.pushCloudState();},
             async pushMemberDocs(memberId){
                 if(!this.auth.logged||!navigator.onLine){this.markDocPending(memberId);return false;}const m=this.members.find(x=>x.id===memberId);if(!m)return false;
                 this.docLocks=this.docLocks||new Map();if(this.docLocks.has(memberId))return this.docLocks.get(memberId);
@@ -1937,10 +2013,10 @@
             subscribeRealtime() {
                 if(!this.supabaseClient)return; if(this.realtimeChannel){try{this.supabaseClient.removeChannel(this.realtimeChannel);}catch(e){}}
                 this.realtimeChannel=this.supabaseClient.channel('raqib-live')
-                    .on('postgres_changes',{event:'*',schema:'public',table:'raqib_state'},p=>{if(String(p.new?.updated_by||'').endsWith('|'+this.deviceId))return;if(!this.syncApplying)this.pullCloudState(true);})
+                    .on('postgres_changes',{event:'*',schema:'public',table:'raqib_state'},p=>{if(String(p.new?.updated_by||'').endsWith('|'+this.deviceId))return;this.pullCloudState(false);})
                     .on('postgres_changes',{event:'INSERT',schema:'public',table:'raqib_activity'},p=>this.receiveRemoteActivity(p.new))
                     .on('postgres_changes',{event:'INSERT',schema:'public',table:'member_applications'},p=>this.receiveNewApplication(p.new))
-                    .subscribe(status=>{if(status==='SUBSCRIBED'&&!this.pendingSync)this.setSyncStatus('online','متزامن لحظياً');});
+                    .subscribe(status=>{if(status==='SUBSCRIBED'&&!this.pendingSync&&this.lastStateSyncOk&&!this.lastSyncError)this.setSyncStatus('online','متزامن لحظياً');});
             },
 
             activityId() { return (crypto.randomUUID?crypto.randomUUID():'A_'+Date.now()+'_'+Math.random().toString(36).slice(2)); },
@@ -2258,9 +2334,15 @@
             openArrears(id){if(!App.requirePermission('finance'))return;this.openPayment(id);$('v3PayAll').checked=true;this.paymentPreview()},
             paymentPlan(){const m=App.members.find(x=>x.id===$('payMember').value),p=$('payMonth').value,n=Number($('v3PayCount').value);if(!m)return [];if($('v3PayAll').checked)return this.debtRows(m);if(!validPeriod(p)||!Number.isInteger(n)||n<1||n>120)return [];return Array.from({length:n},(_,i)=>{const period=this.shift(p,i);return {period,...this.settlement(m,period)}}).filter(x=>x.eligible&&!x.settled)},
             paymentPreview(reset=true){const t=$('payType').value, sub=['monthly','exempt'].includes(t),amt=$('payAmount');$('payMonthWrap').classList.toggle('hidden',!sub);$('payMonth').disabled=$('v3PayCount').disabled=$('v3PayAll').checked;$('payCustomWrap').classList.toggle('hidden',t!=='custom');amt.disabled=t==='exempt';amt.required=t!=='exempt';amt.min=t==='exempt'?0:1;const plan=sub?this.paymentPlan():[];if(t==='exempt')amt.value=0;else if(reset&&sub){amt.value=plan.length&&plan.every(x=>x.rate!==null)?plan.reduce((n,x)=>n+x.due,0)||'':''}else if(reset&&!sub)amt.value='';$('v3PayHint').textContent=(plan.length?'':'لا توجد أشهر مستحقة ضمن الاختيار. ')+plan.map(x=>periodLabel(x.period)+': '+(x.settled?'مسدد/معفي':!x.eligible?'غير مستحق':x.rate===null?'الاشتراك غير محدد':'متبقي '+this.money(x.due))).join(' | ')},
-            async savePayment(e){e.preventDefault();if(!App.requirePermission('finance'))return;const m=App.members.find(x=>x.id===$('payMember').value),type=$('payType').value,amt=type==='exempt'?0:Number($('payAmount').value),recNo=$('payReceiptNo').value;const warn=t=>Swal.fire('تنبيه',t,'warning');if(!m)return warn('اختر عضواً');const paidAt=$('v3PayDate').value;if(!/^\d{4}-\d{2}-\d{2}$/.test(paidAt)||paidAt>this.now()||paidAt<'1900-01-01'||isNaN(Date.parse(paidAt)))return warn('اختر تاريخ قبض فعلي صحيحاً لا يتجاوز اليوم.');if(this.closed(paidAt.slice(0,7)))return warn('شهر القبض المختار مغلق.');if(type!=='exempt'&&(!Number.isSafeInteger(amt)||amt<=0))return warn('أدخل مبلغاً صحيحاً موجباً');if([...App.receipts,...App.deletedReceipts].some(x=>x.recNo===recNo))return warn('رقم الوصل مكرر');let p=paidAt.slice(0,7),allocations,reason;
+            async savePayment(e){e.preventDefault();if(!App.requirePermission('finance'))return;
+                if(navigator.onLine){const before=JSON.stringify(this.paymentPlan());const idBefore=$('payMember').value;await App.pushCloudState();if(!App.auth.logged||!App.requirePermission('finance'))return;if(App.stateDirty||!App.lastStateSyncOk)return Swal.fire('المزامنة غير مكتملة','لم يتم تسجيل وصل جديد. بيانات النموذج باقية؛ اضغط حالة المزامنة لمراجعة التعارض ثم أعد المحاولة.','warning');if(idBefore!==$('payMember').value||(['monthly','exempt'].includes($('payType').value)&&before!==JSON.stringify(this.paymentPlan())))return Swal.fire('تغير حساب العضو','تم تحديث الحساب من السحابة. راجع الأشهر والمبلغ قبل الضغط على الحفظ مرة أخرى.','warning');}
+                const m=App.members.find(x=>x.id===$('payMember').value),type=$('payType').value,amt=type==='exempt'?0:Number($('payAmount').value),recNo=$('payReceiptNo').value;const warn=t=>Swal.fire('تنبيه',t,'warning');if(!m)return warn('اختر عضواً');const paidAt=$('v3PayDate').value;if(!/^\d{4}-\d{2}-\d{2}$/.test(paidAt)||paidAt>this.now()||paidAt<'1900-01-01'||isNaN(Date.parse(paidAt)))return warn('اختر تاريخ قبض فعلي صحيحاً لا يتجاوز اليوم.');if(this.closed(paidAt.slice(0,7)))return warn('شهر القبض المختار مغلق.');if(type!=='exempt'&&(!Number.isSafeInteger(amt)||amt<=0))return warn('أدخل مبلغاً صحيحاً موجباً');if([...App.receipts,...App.deletedReceipts].some(x=>x.recNo===recNo))return warn('رقم الوصل مكرر');let p=paidAt.slice(0,7),allocations,reason;
                 if(['monthly','exempt'].includes(type)){const plan=this.paymentPlan();if(!plan.length)return warn('لا توجد أشهر مستحقة ضمن الاختيار؛ قد تكون مسددة أو قبل بداية الاشتراك.');if(plan.some(x=>!x.eligible||x.settled))return warn('توجد دورة مسددة أو معفاة أو غير مستحقة ضمن الاختيار.');if(type==='exempt'&&plan.some(x=>x.paid>0))return warn('لا يمكن إعفاء دورة لها دفعات سابقة.');if(plan.some(x=>x.rate===null)&&plan.length>1&&type!=='exempt')return warn('حدد الاشتراك أولاً للتسديد المتعدد.');if(type==='monthly'&&plan.every(x=>x.rate!==null)&&amt>plan.reduce((n,x)=>n+x.due,0))return warn('المبلغ أكبر من المتبقي للأشهر المحددة.');let left=amt;allocations=[];for(const x of plan){const v=type==='exempt'?0:x.rate===null?left:Math.min(left,x.due);if(type==='exempt'||v>0)allocations.push({period:x.period,amt:v,exempt:type==='exempt'});left-=v}p=plan[0].period;reason=(type==='exempt'?'إعفاء: ':'اشتراك: ')+allocations.map(a=>periodLabel(a.period)+(type==='exempt'?'':' ('+this.money(a.amt)+')')).join('، ')}else{reason=type==='custom'?$('payCustomReason').value.trim():type==='renewal'?'تجديد باج':'أجور اعتماد';if(!reason)return warn('اكتب سبب الدفع');}
-                const r={id:uid('R'),recNo,memberId:m.id,mName:m.name,mPhone:m.phone,mRole:m.role,province:m.province,amt,reason,date:paidAt,paidAt,createdAt:new Date().toISOString(),month:+p.slice(5),year:+p.slice(0,4),period:p,type,exempt:type==='exempt',actor:App.auth.currentUser,...(allocations?{allocations}:{})};App.receipts.unshift(r);if(!await this.commit('تسجيل وصل',recNo,null,r,()=>{App.receipts=App.receipts.filter(x=>x.id!==r.id)}))return;App.modal('paymentModal',0);if(!$('v3Page').classList.contains('hidden'))this.render();if(r.exempt)return Swal.fire('تم تسجيل الإعفاء',reason,'success');const res=await Swal.fire({title:'تم تسجيل الوصل',text:reason,showDenyButton:true,showCancelButton:true,confirmButtonText:'طباعة / PDF',denyButtonText:'واتساب',cancelButtonText:'إغلاق',icon:'success'});if(res.isConfirmed)DocEngine.exportSingleReceipt(r);if(res.isDenied)App.sendReceiptWhatsApp(r)},
+                const r={id:uid('R'),recNo,memberId:m.id,mName:m.name,mPhone:m.phone,mRole:m.role,province:m.province,amt,reason,date:paidAt,paidAt,createdAt:new Date().toISOString(),month:+p.slice(5),year:+p.slice(0,4),period:p,type,exempt:type==='exempt',actor:App.auth.currentUser,...(allocations?{allocations}:{})};App.receipts.unshift(r);if(!await this.commit('تسجيل وصل',recNo,null,r,()=>{App.receipts=App.receipts.filter(x=>x.id!==r.id)}))return;App.modal('paymentModal',0);if(!$('v3Page').classList.contains('hidden'))this.render();
+                if(navigator.onLine){await App.pushCloudState();if(App.stateDirty&&!App.syncConflict)await App.pushCloudState();}
+                const confirmed=App.lastSyncedPayload?.receipts?.some(x=>x.id===r.id&&!App.entityChanged(x,r));
+                if(!confirmed)return Swal.fire('الوصل محفوظ محلياً','لم يتأكد تسجيله في السحابة بعد. لا تسجل المبلغ مرة ثانية. اضغط مؤشر المزامنة لمراجعة الحالة. رقم الوصل: '+recNo,'warning');
+                if(r.exempt)return Swal.fire('تم تسجيل الإعفاء',reason,'success');const res=await Swal.fire({title:'تم تسجيل الوصل',text:reason,showDenyButton:true,showCancelButton:true,confirmButtonText:'طباعة / PDF',denyButtonText:'واتساب',cancelButtonText:'إغلاق',icon:'success'});if(res.isConfirmed)DocEngine.exportSingleReceipt(r);if(res.isDenied)App.sendReceiptWhatsApp(r)},
             async changeReceipt(no,restore){if(!App.requirePermission('admin'))return;const from=restore?App.deletedReceipts:App.receipts,to=restore?App.receipts:App.deletedReceipts,r=from.find(x=>x.recNo===no);if(!r)return;if(this.closed(this.cashPeriod(r)))return Swal.fire('الشهر مغلق','افتح الشهر المالي قبل تعديل الوصل.','warning');if(restore&&to.some(x=>x.recNo===no))return Swal.fire('وصل مكرر','','warning');const result=await Swal.fire({title:restore?'استعادة الوصل؟':'حذف الوصل؟',input:'text',inputLabel:'سبب العملية',inputValidator:x=>!x?.trim()?'اكتب السبب':undefined,showCancelButton:true,confirmButtonText:'تأكيد',cancelButtonText:'إلغاء'});if(!result.isConfirmed)return;const backup=JSON.parse(JSON.stringify(r));from.splice(from.indexOf(r),1);const newR={...r};if(restore){delete newR.deletedAt;delete newR.deletedReason;}else{newR.deletedAt=new Date().toISOString();newR.deletedReason=result.value.trim()}to.unshift(newR);try{if(restore)this.validateMerged(App)}catch(e){to.shift();from.unshift(backup);return Swal.fire('تعذر الاستعادة',e.message,'warning')}const ok=await this.commit(restore?'استعادة وصل':'حذف وصل',no+' — '+result.value,backup,newR,()=>{to.splice(to.indexOf(newR),1);from.unshift(backup)});if(ok){App.renderReceiptTrash();if(!$('v3Page').classList.contains('hidden'))this.render()}},
             async archive(id,archive){if(!App.requirePermission('members'))return;const m=App.members.find(x=>x.id===id);if(!m)return;const r=await Swal.fire({title:archive?'أرشفة العضو؟':'استعادة العضو؟',text:'تبقى المستمسكات والوصولات محفوظة. يسري تغيير الحالة من الدورة الحالية.',input:'text',inputLabel:'سبب العملية',inputValidator:x=>!x?.trim()?'اكتب السبب':undefined,showCancelButton:true,confirmButtonText:'تأكيد',cancelButtonText:'إلغاء'});if(!r.isConfirmed)return;const prev=this.memberSummary(m);m.archived=archive;m.statusHistory=[...(m.statusHistory||[]).filter(x=>x.period!==this.now().slice(0,7)),{period:this.now().slice(0,7),status:archive?'archived':'active',reason:r.value}];if(await this.commit(archive?'أرشفة عضو':'استعادة عضو',m.name,prev,this.memberSummary(m),()=>{m.archived=prev.archived;m.statusHistory=prev.statusHistory}))this.renderIfOpen()},
             async changeStatus(id){if(!App.requirePermission('members'))return;const m=App.members.find(x=>x.id===id);if(!m||m.archived)return;const options={...this.labels};delete options.archived;const r=await Swal.fire({title:'حالة العضوية من الدورة الحالية',input:'select',inputOptions:options,inputValue:this.status(m,this.now().slice(0,7)),showCancelButton:true,confirmButtonText:'حفظ',cancelButtonText:'إلغاء'});if(!r.isConfirmed)return;const prev=m.statusHistory||[];m.statusHistory=[...prev.filter(x=>x.period!==this.now().slice(0,7)),{period:this.now().slice(0,7),status:r.value}];if(await this.commit('تغيير حالة العضوية',m.name,prev,m.statusHistory,()=>m.statusHistory=prev))this.renderIfOpen()},
